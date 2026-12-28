@@ -12,7 +12,7 @@ import {
   toCompanyTimeValue,
 } from '../shared/company-slug.js'
 import { COMPANY_DETAIL_ROBOTS, COMPANY_LIST_ROBOTS, getCompanyDetailSeo } from '../shared/company-seo.js'
-import { isRichDescription, sanitizeRichHtml } from '../shared/rich-text.js'
+import { isRichDescription, renderRichHtml } from '../shared/rich-text.js'
 
 const SITE_BASE_URL = CONTENT_SITE.url
 const RELATED_COMPANY_CASE_LIMIT = 10
@@ -41,7 +41,8 @@ let companyCasesCache = null
 let companyCasesCacheVersion = ''
 let companyCasesRequest = null
 let companyIndexCache = null
-let companyIndexCacheVersion = ''
+const COMPANY_INDEX_TTL_MS = 15_000
+let companyIndexExpiresAt = 0
 let companyIndexRequest = null
 
 const toTrimmedString = (value) => (typeof value === 'string' ? value.trim() : '')
@@ -144,7 +145,7 @@ const replaceOrInsertBootstrapData = (html, data) => {
 
 const renderDescriptionParagraphs = (description) => {
   if (isRichDescription(description)) {
-    return `<div class="company-detail-description se-viewer">${sanitizeRichHtml(description)}</div>`
+    return `<div class="company-detail-description se-viewer">${renderRichHtml(description)}</div>`
   }
 
   const paragraphs = String(description)
@@ -422,30 +423,30 @@ const getCachedCompanyCases = async (collectionRef, currentVersion) => {
 }
 
 // Detail pages only need names to resolve a slug, so they avoid loading every post body.
-const getCompanyIndex = async (collectionRef, currentVersion) => {
-  if (companyCasesCache && currentVersion === companyCasesCacheVersion) {
-    return companyCasesCache.index
+const getCompanyIndex = async (collectionRef, forceRefresh = false) => {
+  // Coalesce simultaneous requests. Only the lightweight slug/related index is
+  // cached; the actual detail document is read fresh for every uncached HTML request.
+  if (companyIndexRequest) {
+    return { index: await companyIndexRequest, fromCache: false }
   }
 
-  if (companyIndexCache && currentVersion === companyIndexCacheVersion) {
-    return companyIndexCache
+  if (!forceRefresh && companyIndexCache && Date.now() < companyIndexExpiresAt) {
+    return { index: companyIndexCache, fromCache: true }
   }
 
-  if (!companyIndexRequest) {
-    companyIndexRequest = collectionRef
-      .select(...INDEX_FIELDS)
-      .get()
-      .then((snapshot) => {
-        companyIndexCache = buildCompanyIndex(snapshot.docs)
-        companyIndexCacheVersion = currentVersion
-        return companyIndexCache
-      })
-      .finally(() => {
-        companyIndexRequest = null
-      })
-  }
+  companyIndexRequest = collectionRef
+    .select(...INDEX_FIELDS)
+    .get()
+    .then((snapshot) => {
+      companyIndexCache = buildCompanyIndex(snapshot.docs)
+      companyIndexExpiresAt = Date.now() + COMPANY_INDEX_TTL_MS
+      return companyIndexCache
+    })
+    .finally(() => {
+      companyIndexRequest = null
+    })
 
-  return companyIndexRequest
+  return { index: await companyIndexRequest, fromCache: false }
 }
 
 // Same-type posts first (often other names used by the same scheme), then the posts
@@ -515,9 +516,14 @@ const isPossibleDocumentId = (value) =>
 const getCompanyCase = async (segment) => {
   const app = getFirebaseApp()
   const collectionRef = getFirestore(app).collection('companyCases')
-  const version = await getCompanyCasesVersion(collectionRef)
-  const index = await getCompanyIndex(collectionRef, version)
-  const match = findCompanyBySlug(index.entries, index.slugs, segment)
+  let { index, fromCache } = await getCompanyIndex(collectionRef)
+  let match = findCompanyBySlug(index.entries, index.slugs, segment)
+  // Newly published posts must resolve immediately; never make a permanent
+  // redirect using an expired or potentially renamed cached slug.
+  if (fromCache && (!match || match.redirect)) {
+    ;({ index } = await getCompanyIndex(collectionRef, true))
+    match = findCompanyBySlug(index.entries, index.slugs, segment)
+  }
 
   if (match?.redirect) {
     return { redirectTo: getCompanyCasePath(match) }
@@ -686,7 +692,7 @@ const renderCompanyCaseServerContent = (companyCase, baseUrl, related = []) => {
             <a class="company-detail-back" href="/companies">목록으로</a>
             <div class="company-detail-layout">
               <div class="company-detail-image-wrap">
-                <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(companyCase.name)} 이미지" />
+                <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(companyCase.name)} 이미지" decoding="async" />
               </div>
               <div class="company-detail-copy">
                 <p class="company-detail-service">${escapeHtml(companyCase.service)}</p>
@@ -964,10 +970,8 @@ export default async function handler(req, res) {
 
   try {
     const id = getRequestCompanyCaseId(req)
-    const indexHtml = await getIndexHtml()
-
     if (id) {
-      const result = await getCompanyCase(id)
+      const [indexHtml, result] = await Promise.all([getIndexHtml(), getCompanyCase(id)])
 
       if (!result) {
         const requestedPath = `/companies/${encodeURIComponent(id)}`
@@ -995,6 +999,7 @@ export default async function handler(req, res) {
       )
     }
 
+    const indexHtml = await getIndexHtml()
     const requestedPage = getRequestPage(req)
     const searchQuery = getRequestQueryValue(req, 'q').slice(0, COMPANY_SEARCH_MAX_LENGTH)
 
