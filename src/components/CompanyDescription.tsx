@@ -1,13 +1,13 @@
 import { useEffect, useMemo } from 'react'
-import { isRichDescription, sanitizeRichHtml } from '../../shared/rich-text.js'
+import { isRichDescription, renderRichHtml } from '../../shared/rich-text.js'
 import { ensureRichTextFonts } from './richTextFonts'
-import './CompanyPostEditor.css'
+import './CompanyContent.css'
 
 type Props = { description: string; className?: string }
 
 // Older posts are plain text; posts from the blog-style editor are sanitized HTML.
 export function CompanyDescription({ description, className = 'company-detail-description' }: Props) {
-  const html = useMemo(() => (isRichDescription(description) ? sanitizeRichHtml(description) : ''), [description])
+  const html = useMemo(() => (isRichDescription(description) ? renderRichHtml(description) : ''), [description])
 
   useEffect(() => {
     if (html.includes('font-family')) {

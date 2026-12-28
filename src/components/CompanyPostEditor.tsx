@@ -23,6 +23,7 @@ import {
 } from '../../shared/rich-text.js'
 import { CompanyContentPreview } from './CompanyContentPreview'
 import { RICH_TEXT_FONTS, ensureRichTextFonts, getRichTextFontLabel } from './richTextFonts'
+import './CompanyContent.css'
 import './CompanyPostEditor.css'
 
 type VisibilityOption<T extends string> = { value: T; label: string; description: string }

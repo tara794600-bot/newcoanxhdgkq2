@@ -54,6 +54,12 @@ assert.ok(!renderSitemap([]).includes(`<loc>${CONTENT_SITE.url}/companies</loc>`
 const phone = buildCompanyCasePageHtml(html, { ...original, isPublic: false })
 assert.ok(phone.includes('href="tel:15517203"'))
 assert.equal(readBootstrap(phone).item.name, expected.name)
+const rich = buildCompanyCasePageHtml(html, {
+  ...original,
+  description: '<div class="se-main-container"><p>본문</p><img src="https://example.com/body.png" onerror="alert(1)"></div>',
+})
+assert.ok(rich.includes('<img loading="lazy" decoding="async" src="https://example.com/body.png">'))
+assert.ok(!rich.includes('<img loading="lazy" decoding="async" src="https://example.com/body.png" onerror='))
 const blocked = buildCompaniesPageHtml(html, { items: [{ ...original, isSearchBlocked: true }], page: 1, searchQuery: '', totalCount: 0, totalPages: 1 })
 assert.equal(readBootstrap(blocked).items.length, 0)
 
@@ -97,14 +103,18 @@ const legacyFields = {
 }
 // Minimal stand-in for the companyCases collection used by the page handler.
 let currentDocs = []
+let indexReads = 0
+let versionReads = 0
+let detailReads = 0
 const toSnapshot = (item) => ({ id: item.id, exists: true, data: () => item.data })
 const fakeCollection = () => ({
-  count: () => ({ get: async () => ({ data: () => ({ count: currentDocs.length }) }) }),
+  count: () => ({ get: async () => { versionReads += 1; return { data: () => ({ count: currentDocs.length }) } } }),
   orderBy: () => ({ limit: () => ({ get: async () => ({ docs: currentDocs.slice(0, 1).map(toSnapshot) }) }) }),
-  select: () => ({ get: async () => ({ docs: currentDocs.map(toSnapshot) }) }),
+  select: () => ({ get: async () => { indexReads += 1; return { docs: currentDocs.map(toSnapshot) } } }),
   get: async () => ({ docs: currentDocs.map(toSnapshot) }),
   doc: (id) => ({
     get: async () => {
+      detailReads += 1
       const item = currentDocs.find((entry) => entry.id === id)
       return item ? toSnapshot(item) : { id, exists: false, data: () => undefined }
     },
@@ -168,10 +178,26 @@ try {
   // The homepage FAQ must not be attached to detail pages.
   assert.ok(!bySlug.body.includes('"@type": "FAQPage"'))
 
+  const initialIndexReads = indexReads
+  const initialDetailReads = detailReads
+  const initialVersionReads = versionReads
   const korean = response()
   await companyHandler({ method: 'GET', url: `/api/company-page?id=${encodeURIComponent('벨르몰')}`, headers: {} }, korean)
   assert.equal(korean.statusCode, 200)
   assert.ok(korean.body.includes(`<h1>벨르몰 사칭 | 쇼핑몰 부업 사례 정리</h1>`))
+
+  // A warm detail request reads only its document, not the entire slug index
+  // or the collection version. Changes to the post body remain visible.
+  assert.equal(indexReads, initialIndexReads)
+  assert.equal(detailReads, initialDetailReads + 1)
+  assert.equal(versionReads, initialVersionReads)
+  assert.equal(versionReads, 0)
+  currentDocs[2].data.description = '실시간 본문 수정 확인'
+  const updated = response()
+  await companyHandler({ method: 'GET', url: `/api/company-page?id=${encodeURIComponent('벨르몰')}`, headers: {} }, updated)
+  assert.equal(updated.statusCode, 200)
+  assert.ok(updated.body.includes('실시간 본문 수정 확인'))
+  assert.equal(indexReads, initialIndexReads)
 
   const fromOldId = response()
   await companyHandler({ method: 'GET', url: '/api/company-page?id=Vg7kTq1aB2c3D4e5F6g7', headers: {} }, fromOldId)
@@ -193,6 +219,17 @@ try {
   assert.ok(board.body.includes('content="noindex,follow'))
   assert.ok(board.body.includes('href="/companies/vogashop-net"'))
   assert.ok(!board.body.includes('"@type": "FAQPage"'))
+
+  currentDocs.push(post('NewPost', '새 업체 사칭', '투자사기', '2026-11-06T00:00:00.000Z'))
+  const beforeNewSlug = indexReads
+  const newSlug = response()
+  const concurrent = response()
+  await Promise.all([newSlug, concurrent].map((res) =>
+    companyHandler({ method: 'GET', url: `/api/company-page?id=${encodeURIComponent('새-업체')}`, headers: {} }, res),
+  ))
+  assert.equal(newSlug.statusCode, 200)
+  assert.equal(concurrent.statusCode, 200)
+  assert.equal(indexReads, beforeNewSlug + 1)
 
   const unknownSlug = response()
   await companyHandler({ method: 'GET', url: '/api/company-page?id=missing-post', headers: {} }, unknownSlug)

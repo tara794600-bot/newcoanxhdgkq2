@@ -222,6 +222,9 @@ export const sanitizeRichHtml = (html) => {
   return output.join('')
 }
 
+// Public rendering only; leave editor/storage markup unchanged.
+export const renderRichHtml = (html) => sanitizeRichHtml(html).replace(/<img\b/g, '<img loading="lazy" decoding="async"')
+
 const BLOCK_TAGS = new Set([
   'p', 'div', 'h2', 'h3', 'h4', 'blockquote', 'cite', 'ul', 'ol', 'li', 'figure', 'figcaption',
   'hr', 'table', 'tr', 'pre',
