@@ -1,4 +1,4 @@
-import { type CSSProperties, type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type MouseEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FirebaseError } from 'firebase/app'
 import {
   createUserWithEmailAndPassword,
@@ -36,16 +36,19 @@ import kakaoConnectBannerImg from './assets/카톡 연결.png'
 import phoneConnectBannerImg from './assets/전화 연결.png'
 import law1Img from './assets/law1.png'
 import law2Img from './assets/law2.png'
-import bannerImg from './assets/banner.png'
+import bannerImg from './assets/banner.webp'
+import bannerMediumImg from './assets/banner-1920.webp'
+import bannerSmallImg from './assets/banner-1080.webp'
 import { auth, db, isFirebaseConfigured, storage } from './firebase'
 import { CompanyDescription } from './components/CompanyDescription'
-import { CompanyPostEditor } from './components/CompanyPostEditor'
 import { CONTENT_SITE, resolveCompanyContent } from '../shared/company-content.js'
 import { assignCompanySlugs, findCompanyBySlug, getCompanyCasePath } from '../shared/company-slug.js'
 import { COMPANY_DETAIL_ROBOTS, COMPANY_LIST_ROBOTS, getCompanyDetailSeo } from '../shared/company-seo.js'
 import { descriptionToPlainText, getRichImageSources } from '../shared/rich-text.js'
 import { DEFAULT_SEO_KEYWORDS, SEO_META_BY_ROUTE } from '../shared/page-meta.js'
 import './App.css'
+
+const CompanyPostEditor = lazy(() => import('./components/CompanyPostEditor').then((module) => ({ default: module.CompanyPostEditor }))) as typeof import('./components/CompanyPostEditor').CompanyPostEditor
 
 type PageRoute = 'home' | 'lawyers' | 'companies' | 'admin'
 type AuthViewMode = 'login' | 'signup'
@@ -1499,7 +1502,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
     ? COMPANIES_BANNER_TYPING_TEXT_MOBILE
     : COMPANIES_BANNER_TYPING_TEXT_DESKTOP
   const showCompaniesTypingCursor =
-    route === 'companies' && companiesBannerTypedText.length < companiesBannerTypingText.length
+    route === 'companies' && !selectedCompanyCaseId && companiesBannerTypedText.length < companiesBannerTypingText.length
   const appliedCompanySearchTerm =
     INITIAL_COMPANY_PAGE_DATA?.kind === 'list'
       ? INITIAL_COMPANY_PAGE_DATA.searchQuery
@@ -1849,7 +1852,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
   }, [route])
 
   useEffect(() => {
-    if (route !== 'companies') {
+    if (route !== 'companies' || selectedCompanyCaseId) {
       setCompaniesBannerTypedText(companiesBannerTypingText)
       return
     }
@@ -1874,7 +1877,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
     return () => {
       window.clearTimeout(timeoutId)
     }
-  }, [route, companiesBannerTypingText])
+  }, [route, companiesBannerTypingText, selectedCompanyCaseId])
 
   useEffect(() => {
     if (route !== 'home') {
@@ -2152,7 +2155,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
   }, [])
 
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured || (route !== 'home' && route !== 'admin')) {
       setRollingCases([])
       return
     }
@@ -2195,10 +2198,10 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
     return () => {
       unsubscribe()
     }
-  }, [])
+  }, [route])
 
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured || (route !== 'admin' && !landingToken)) {
       return
     }
 
@@ -2238,7 +2241,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
     return () => {
       unsubscribe()
     }
-  }, [])
+  }, [route, landingToken])
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -3612,32 +3615,34 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
                 </div>
 
                 {companyEditorOpen ? (
-                  <CompanyPostEditor
-                    isEditing={Boolean(companyEditingCaseId)}
-                    busy={companyUploadBusy}
-                    errorMessage={adminError}
-                    title={companyNameInput}
-                    titleMaxLength={COMPANY_CASE_LIMITS.name}
-                    onTitleChange={setCompanyNameInput}
-                    service={companyServiceInput}
-                    serviceMaxLength={COMPANY_CASE_LIMITS.service}
-                    serviceSuggestions={companyServiceSuggestions}
-                    onServiceChange={setCompanyServiceInput}
-                    visibility={companyVisibilityInput}
-                    visibilityOptions={COMPANY_VISIBILITY_OPTIONS}
-                    onVisibilityChange={setCompanyVisibilityInput}
-                    coverFile={companyImageFile}
-                    coverUrl={adminCompanyCases.find((item) => item.id === companyEditingCaseId)?.image ?? ''}
-                    onCoverFileChange={setCompanyImageFile}
-                    description={companyDescriptionInput}
-                    onDescriptionChange={setCompanyDescriptionInput}
-                    uploadImage={uploadCompanyBodyImage}
-                    onPublish={handleAddCompanyCase}
-                    onClose={() => {
-                      clearAdminFeedback()
-                      resetCompanyCaseForm()
-                    }}
-                  />
+                  <Suspense fallback={<p role="status">글쓰기 화면을 불러오는 중입니다.</p>}>
+                    <CompanyPostEditor
+                      isEditing={Boolean(companyEditingCaseId)}
+                      busy={companyUploadBusy}
+                      errorMessage={adminError}
+                      title={companyNameInput}
+                      titleMaxLength={COMPANY_CASE_LIMITS.name}
+                      onTitleChange={setCompanyNameInput}
+                      service={companyServiceInput}
+                      serviceMaxLength={COMPANY_CASE_LIMITS.service}
+                      serviceSuggestions={companyServiceSuggestions}
+                      onServiceChange={setCompanyServiceInput}
+                      visibility={companyVisibilityInput}
+                      visibilityOptions={COMPANY_VISIBILITY_OPTIONS}
+                      onVisibilityChange={setCompanyVisibilityInput}
+                      coverFile={companyImageFile}
+                      coverUrl={adminCompanyCases.find((item) => item.id === companyEditingCaseId)?.image ?? ''}
+                      onCoverFileChange={setCompanyImageFile}
+                      description={companyDescriptionInput}
+                      onDescriptionChange={setCompanyDescriptionInput}
+                      uploadImage={uploadCompanyBodyImage}
+                      onPublish={handleAddCompanyCase}
+                      onClose={() => {
+                        clearAdminFeedback()
+                        resetCompanyCaseForm()
+                      }}
+                    />
+                  </Suspense>
                 ) : null}
 
                 <div className="admin-list-wrap">
@@ -4152,12 +4157,12 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
         )}
 
         {route === 'companies' && (
-          <section className="companies-page reveal-on-scroll" aria-label="사기업체 사례">
+          <section className={selectedCompanyCaseId ? 'companies-page' : 'companies-page reveal-on-scroll'} aria-label="사기업체 사례">
             <div className="companies-banner-wrap">
-              <img src={bannerImg} alt="사기업체 배너" className="companies-banner" />
+              <img src={bannerImg} srcSet={`${bannerSmallImg} 1080w, ${bannerMediumImg} 1920w, ${bannerImg} 3840w`} sizes="(max-width: 900px) 1700px, (max-width: 1400px) 154vw, max(100vw, 2150px)" alt="사기업체 배너" className="companies-banner" fetchPriority="high" decoding="async" />
               <div className="companies-banner-content">
                 <h2 aria-label="경찰신고만으로는 피해금을 되찾을 수 없습니다. 지금 바로 대응해 피해금 회복이 가능합니다.">
-                  <span className="companies-typing-text">{companiesBannerTypedText || '\u00A0'}</span>
+                  <span className="companies-typing-text">{selectedCompanyCaseId ? companiesBannerTypingText : companiesBannerTypedText || '\u00A0'}</span>
                   {showCompaniesTypingCursor ? (
                     <span className="companies-typing-cursor" aria-hidden="true">
                       |
@@ -4199,7 +4204,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
                         }`}
                       >
                         <div className="company-detail-image-wrap" ref={companyDetailImageRef}>
-                          <img src={selectedCompanyCase.image} alt={`${selectedCompanyCase.name} 이미지`} />
+                          <img src={selectedCompanyCase.image} alt={`${selectedCompanyCase.name} 이미지`} decoding="async" />
                         </div>
                         <div className="company-detail-copy" ref={companyDetailCopyRef}>
                           <p className="company-detail-service">{selectedCompanyCase.service}</p>
@@ -4234,7 +4239,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
                         href={CONTACT_PHONE_TEL}
                         aria-label="법무법인 나란 1551-7202 전화 상담 연결"
                       >
-                        <img src={phoneConnectBannerImg} alt="법무법인 나란 무료상담 전화연결 1551-7202" />
+                        <img src={phoneConnectBannerImg} alt="법무법인 나란 무료상담 전화연결 1551-7202" loading="lazy" decoding="async" width={1080} height={400} />
                       </a>
                       <a
                         className="company-detail-kakao-banner"
@@ -4243,7 +4248,7 @@ function App({ initialPathname = '/' }: { initialPathname?: string } = {}) {
                         rel="noreferrer noopener"
                         aria-label="법무법인 나란 카카오톡 상담 열기"
                       >
-                        <img src={kakaoConnectBannerImg} alt="법무법인 나란 카카오톡 무료상담 연결" />
+                        <img src={kakaoConnectBannerImg} alt="법무법인 나란 카카오톡 무료상담 연결" loading="lazy" decoding="async" width={1080} height={400} />
                       </a>
                     </section>
                     </>
